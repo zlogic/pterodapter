@@ -142,7 +142,7 @@ Generate a `vpn.mobileconfig` file based on the example below, and open it in ma
           <key>IntegrityAlgorithm</key>
           <string>SHA2-256</string>
           <key>DiffieHellmanGroup</key>
-          <integer>19</integer>
+          <integer>20</integer>
         </dict>
         <key>ChildSecurityAssociationParameters</key>
         <dict>
@@ -151,7 +151,7 @@ Generate a `vpn.mobileconfig` file based on the example below, and open it in ma
           <key>IntegrityAlgorithm</key>
           <string>SHA2-256</string>
           <key>DiffieHellmanGroup</key>
-          <integer>19</integer>
+          <integer>20</integer>
         </dict>
       </dict>
     </dict>

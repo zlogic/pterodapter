@@ -1276,6 +1276,9 @@ impl TransformType {
     pub const DH_8192_MODP: TransformType = TransformType::DiffieHellman(18);
 
     pub const DH_256_ECP: TransformType = TransformType::DiffieHellman(19);
+    pub const DH_384_ECP: TransformType = TransformType::DiffieHellman(20);
+    pub const DH_521_ECP: TransformType = TransformType::DiffieHellman(21);
+    pub const DH_CURVE25519: TransformType = TransformType::DiffieHellman(31);
 
     pub const NO_ESN: TransformType = TransformType::ExtendedSequenceNumbers(0);
     pub const ESN: TransformType = TransformType::ExtendedSequenceNumbers(1);
@@ -1344,6 +1347,9 @@ impl fmt::Display for TransformType {
             Self::DH_6144_MODP => write!(f, "DH_6144_MODP"),
             Self::DH_8192_MODP => write!(f, "DH_8192_MODP"),
             Self::DH_256_ECP => write!(f, "DH_256_ECP"),
+            Self::DH_384_ECP => write!(f, "DH_384_ECP"),
+            Self::DH_521_ECP => write!(f, "DH_521_ECP"),
+            Self::DH_CURVE25519 => write!(f, "DH_CURVE25519"),
             Self::NO_ESN => write!(f, "NO_ESN"),
             Self::ESN => write!(f, "ESN"),
             TransformType::Encryption(id) => write!(f, "Unknown Encryption Algorithm {id}"),

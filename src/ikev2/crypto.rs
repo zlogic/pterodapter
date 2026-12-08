@@ -7,7 +7,7 @@ use super::message;
 // Extra padding size: nonce + tag + worst-case ESP padding.
 pub const MAX_PADDING_SIZE: usize = 8 + aead::MAX_TAG_LEN + 8;
 
-const MAX_DH_KEY_LENGTH: usize = 64;
+const MAX_DH_KEY_LENGTH: usize = 2 * 528 / 8;
 const MAX_PRF_KEY_LENGTH: usize = 256 / 8;
 const MAX_AUTH_KEY_LENGTH: usize = 256 / 8;
 const MAX_ENCRYPTION_KEY_LENGTH: usize = 256 / 8;
@@ -236,6 +236,9 @@ pub fn choose_sa_parameters(
                     message::TransformType::NO_ESN => parameters.esn = Some(transform),
                     message::TransformType::ENCR_AES_GCM_16 => parameters.enc = Some(transform),
                     message::TransformType::DH_256_ECP => parameters.dh = Some(transform),
+                    message::TransformType::DH_384_ECP => parameters.dh = Some(transform),
+                    message::TransformType::DH_521_ECP => parameters.dh = Some(transform),
+                    message::TransformType::DH_CURVE25519 => parameters.dh = Some(transform),
                     _ => return false,
                 }
                 true
@@ -285,6 +288,9 @@ impl<const M: usize> Array<M> {
 
 pub enum DHTransformType {
     ECP256(DHTransformECP256),
+    ECP384(DHTransformECP384),
+    ECP521(DHTransformECP521),
+    Curve25519(DHTransformCurve25519),
 }
 
 pub trait DHTransform {
@@ -321,6 +327,54 @@ impl DHTransformType {
                     public_key,
                 }))
             }
+            message::TransformType::DH_384_ECP => {
+                let rng = aws_lc_rs::rand::SystemRandom::new();
+                let private_key =
+                    match agreement::EphemeralPrivateKey::generate(&agreement::ECDH_P384, &rng) {
+                        Ok(private_key) => private_key,
+                        Err(_) => return Err("Failed to generate private ECDH key".into()),
+                    };
+                let public_key = match private_key.compute_public_key() {
+                    Ok(public_key) => public_key,
+                    Err(_) => return Err("Failed to compute public ECDH key".into()),
+                };
+                Ok(DHTransformType::ECP384(DHTransformECP384 {
+                    private_key: Some(private_key),
+                    public_key,
+                }))
+            }
+            message::TransformType::DH_521_ECP => {
+                let rng = aws_lc_rs::rand::SystemRandom::new();
+                let private_key =
+                    match agreement::EphemeralPrivateKey::generate(&agreement::ECDH_P521, &rng) {
+                        Ok(private_key) => private_key,
+                        Err(_) => return Err("Failed to generate private ECDH key".into()),
+                    };
+                let public_key = match private_key.compute_public_key() {
+                    Ok(public_key) => public_key,
+                    Err(_) => return Err("Failed to compute public ECDH key".into()),
+                };
+                Ok(DHTransformType::ECP521(DHTransformECP521 {
+                    private_key: Some(private_key),
+                    public_key,
+                }))
+            }
+            message::TransformType::DH_CURVE25519 => {
+                let rng = aws_lc_rs::rand::SystemRandom::new();
+                let private_key =
+                    match agreement::EphemeralPrivateKey::generate(&agreement::X25519, &rng) {
+                        Ok(private_key) => private_key,
+                        Err(_) => return Err("Failed to generate private ECDH key".into()),
+                    };
+                let public_key = match private_key.compute_public_key() {
+                    Ok(public_key) => public_key,
+                    Err(_) => return Err("Failed to compute public ECDH key".into()),
+                };
+                Ok(DHTransformType::Curve25519(DHTransformCurve25519 {
+                    private_key: Some(private_key),
+                    public_key,
+                }))
+            }
             _ => Err("Unsupported DH".into()),
         }
     }
@@ -330,24 +384,36 @@ impl DHTransform for DHTransformType {
     fn read_public_key(&self) -> Array<MAX_DH_KEY_LENGTH> {
         match self {
             Self::ECP256(dh) => dh.read_public_key(),
+            Self::ECP384(dh) => dh.read_public_key(),
+            Self::ECP521(dh) => dh.read_public_key(),
+            Self::Curve25519(dh) => dh.read_public_key(),
         }
     }
 
     fn key_length_bytes(&self) -> usize {
         match self {
             Self::ECP256(dh) => dh.key_length_bytes(),
+            Self::ECP384(dh) => dh.key_length_bytes(),
+            Self::ECP521(dh) => dh.key_length_bytes(),
+            Self::Curve25519(dh) => dh.key_length_bytes(),
         }
     }
 
     fn shared_key_length_bytes(&self) -> usize {
         match self {
             Self::ECP256(dh) => dh.shared_key_length_bytes(),
+            Self::ECP384(dh) => dh.shared_key_length_bytes(),
+            Self::ECP521(dh) => dh.shared_key_length_bytes(),
+            Self::Curve25519(dh) => dh.shared_key_length_bytes(),
         }
     }
 
     fn group_number(&self) -> u16 {
         match self {
             Self::ECP256(dh) => dh.group_number(),
+            Self::ECP384(dh) => dh.group_number(),
+            Self::ECP521(dh) => dh.group_number(),
+            Self::Curve25519(dh) => dh.group_number(),
         }
     }
 
@@ -357,6 +423,9 @@ impl DHTransform for DHTransformType {
     ) -> Result<Array<MAX_DH_KEY_LENGTH>, InitError> {
         match self {
             Self::ECP256(dh) => dh.compute_shared_secret(other_public_key),
+            Self::ECP384(dh) => dh.compute_shared_secret(other_public_key),
+            Self::ECP521(dh) => dh.compute_shared_secret(other_public_key),
+            Self::Curve25519(dh) => dh.compute_shared_secret(other_public_key),
         }
     }
 }
@@ -391,11 +460,180 @@ impl DHTransform for DHTransformECP256 {
         other_public_key: &[u8],
     ) -> Result<Array<MAX_DH_KEY_LENGTH>, InitError> {
         let mut res = Array::new(self.shared_key_length_bytes());
-        let mut other_public_key_sec1 = [0u8; 1 + 64];
+        let mut other_public_key_sec1 = [0u8; 1 + 2 * 256 / 8];
         other_public_key_sec1[0] = 0x04;
         other_public_key_sec1[1..].copy_from_slice(other_public_key);
         let other_public_key =
             agreement::UnparsedPublicKey::new(&agreement::ECDH_P256, &other_public_key_sec1);
+        let private_key = match self.private_key.take() {
+            Some(private_key) => private_key,
+            None => return Err("ECDH private key is already consumed".into()),
+        };
+        match agreement::agree_ephemeral(
+            private_key,
+            other_public_key,
+            InitError::new("Failed to read ECDH key"),
+            |secret_point| {
+                res.as_mut_slice().copy_from_slice(secret_point);
+                Ok(())
+            },
+        ) {
+            Ok(key) => key,
+            Err(_) => {
+                return Err("Failed to compute ECDH shared secret".into());
+            }
+        };
+        Ok(res)
+    }
+}
+
+pub struct DHTransformECP384 {
+    private_key: Option<agreement::EphemeralPrivateKey>,
+    public_key: agreement::PublicKey,
+}
+
+impl DHTransform for DHTransformECP384 {
+    fn read_public_key(&self) -> Array<MAX_DH_KEY_LENGTH> {
+        let mut res = Array::new(self.key_length_bytes());
+        res.as_mut_slice()
+            .copy_from_slice(&self.public_key.as_ref()[1..]);
+        res
+    }
+
+    fn key_length_bytes(&self) -> usize {
+        2 * 384 / 8
+    }
+
+    fn shared_key_length_bytes(&self) -> usize {
+        384 / 8
+    }
+
+    fn group_number(&self) -> u16 {
+        message::TransformType::DH_384_ECP.type_id().1
+    }
+
+    fn compute_shared_secret(
+        &mut self,
+        other_public_key: &[u8],
+    ) -> Result<Array<MAX_DH_KEY_LENGTH>, InitError> {
+        let mut res = Array::new(self.shared_key_length_bytes());
+        let mut other_public_key_sec1 = [0u8; 1 + 2 * 384 / 8];
+        other_public_key_sec1[0] = 0x04;
+        other_public_key_sec1[1..].copy_from_slice(other_public_key);
+        let other_public_key =
+            agreement::UnparsedPublicKey::new(&agreement::ECDH_P384, &other_public_key_sec1);
+        let private_key = match self.private_key.take() {
+            Some(private_key) => private_key,
+            None => return Err("ECDH private key is already consumed".into()),
+        };
+        match agreement::agree_ephemeral(
+            private_key,
+            other_public_key,
+            InitError::new("Failed to read ECDH key"),
+            |secret_point| {
+                res.as_mut_slice().copy_from_slice(secret_point);
+                Ok(())
+            },
+        ) {
+            Ok(key) => key,
+            Err(_) => {
+                return Err("Failed to compute ECDH shared secret".into());
+            }
+        };
+        Ok(res)
+    }
+}
+
+pub struct DHTransformECP521 {
+    private_key: Option<agreement::EphemeralPrivateKey>,
+    public_key: agreement::PublicKey,
+}
+
+impl DHTransform for DHTransformECP521 {
+    fn read_public_key(&self) -> Array<MAX_DH_KEY_LENGTH> {
+        let mut res = Array::new(self.key_length_bytes());
+        res.as_mut_slice()
+            .copy_from_slice(&self.public_key.as_ref()[1..]);
+        res
+    }
+
+    fn key_length_bytes(&self) -> usize {
+        2 * 528 / 8
+    }
+
+    fn shared_key_length_bytes(&self) -> usize {
+        528 / 8
+    }
+
+    fn group_number(&self) -> u16 {
+        message::TransformType::DH_521_ECP.type_id().1
+    }
+
+    fn compute_shared_secret(
+        &mut self,
+        other_public_key: &[u8],
+    ) -> Result<Array<MAX_DH_KEY_LENGTH>, InitError> {
+        let mut res = Array::new(self.shared_key_length_bytes());
+        let mut other_public_key_sec1 = [0u8; 1 + 2 * 528 / 8];
+        other_public_key_sec1[0] = 0x04;
+        other_public_key_sec1[1..].copy_from_slice(other_public_key);
+        let other_public_key =
+            agreement::UnparsedPublicKey::new(&agreement::ECDH_P521, &other_public_key_sec1);
+        let private_key = match self.private_key.take() {
+            Some(private_key) => private_key,
+            None => return Err("ECDH private key is already consumed".into()),
+        };
+        match agreement::agree_ephemeral(
+            private_key,
+            other_public_key,
+            InitError::new("Failed to read ECDH key"),
+            |secret_point| {
+                res.as_mut_slice().copy_from_slice(secret_point);
+                Ok(())
+            },
+        ) {
+            Ok(key) => key,
+            Err(_) => {
+                return Err("Failed to compute ECDH shared secret".into());
+            }
+        };
+        Ok(res)
+    }
+}
+
+pub struct DHTransformCurve25519 {
+    private_key: Option<agreement::EphemeralPrivateKey>,
+    public_key: agreement::PublicKey,
+}
+
+impl DHTransform for DHTransformCurve25519 {
+    fn read_public_key(&self) -> Array<MAX_DH_KEY_LENGTH> {
+        let mut res = Array::new(self.key_length_bytes());
+        res.as_mut_slice().copy_from_slice(self.public_key.as_ref());
+        res
+    }
+
+    fn key_length_bytes(&self) -> usize {
+        256 / 8
+    }
+
+    fn shared_key_length_bytes(&self) -> usize {
+        256 / 8
+    }
+
+    fn group_number(&self) -> u16 {
+        message::TransformType::DH_CURVE25519.type_id().1
+    }
+
+    fn compute_shared_secret(
+        &mut self,
+        other_public_key: &[u8],
+    ) -> Result<Array<MAX_DH_KEY_LENGTH>, InitError> {
+        let mut res = Array::new(self.shared_key_length_bytes());
+        let mut other_public_key_raw = [0u8; 256 / 8];
+        other_public_key_raw[..].copy_from_slice(other_public_key);
+        let other_public_key =
+            agreement::UnparsedPublicKey::new(&agreement::X25519, &other_public_key_raw);
         let private_key = match self.private_key.take() {
             Some(private_key) => private_key,
             None => return Err("ECDH private key is already consumed".into()),
