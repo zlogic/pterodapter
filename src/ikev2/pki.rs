@@ -259,7 +259,17 @@ impl ClientValidation {
         let mut root_certs = rustls::RootCertStore::empty();
         root_certs.add(root_ca)?;
         let root_certs = Arc::new(root_certs);
-        let verifier = rustls::server::WebPkiClientVerifier::builder(root_certs.clone()).build()?;
+        let crypto_provider = match rustls::crypto::CryptoProvider::get_default() {
+            Some(crypto_provider) => crypto_provider.clone(),
+            None => {
+                return Err("No default crypto provider is set, this should never happen".into());
+            }
+        };
+        let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+            root_certs.clone(),
+            crypto_provider,
+        )
+        .build()?;
 
         Ok(ClientValidation {
             root_ca_request,

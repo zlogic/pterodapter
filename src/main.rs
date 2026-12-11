@@ -123,17 +123,32 @@ impl Args {
 
         let mut pcap_file: Option<String> = None;
 
-        let tls_config =
-            match rustls::ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
-                .with_platform_verifier()
+        let tls_config = {
+            let crypto_provider = match rustls::crypto::CryptoProvider::get_default() {
+                Some(crypto_provider) => crypto_provider.clone(),
+                None => {
+                    eprintln!("No default crypto provider is set, this should never happen");
+                    process::exit(1);
+                }
+            };
+            let config_builder = match rustls::ClientConfig::builder_with_provider(crypto_provider)
+                .with_protocol_versions(&[&rustls::version::TLS13])
             {
+                Ok(builder) => builder,
+                Err(err) => {
+                    eprintln!("Failed to build TLS client config: {err}");
+                    process::exit(2);
+                }
+            };
+            let tls_config = match config_builder.with_platform_verifier() {
                 Ok(builder) => builder.with_no_client_auth(),
                 Err(err) => {
                     eprintln!("Failed to init platform verifier: {err}");
                     process::exit(2);
                 }
             };
-        let tls_config = Arc::new(tls_config);
+            Arc::new(tls_config)
+        };
 
         for arg in env::args()
             .take(env::args().len().saturating_sub(1))
@@ -517,7 +532,7 @@ fn main() {
         .install_default()
         .is_err()
     {
-        eprintln!("Crypto provider is aleady set, this should never happen");
+        eprintln!("Default crypto provider is already set, this should never happen");
         process::exit(1);
     }
     let args = Args::parse();
